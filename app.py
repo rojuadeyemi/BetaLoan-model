@@ -28,7 +28,9 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 st.set_page_config(page_title="ExtraCash & BNPL Decisioning", page_icon="₦", layout="wide")
+
 # ----------------------------------------------------------------- engine import
+
 from quickloan.loan_decision_engine_plus_bnpl import QuickLoan
 from quickloan.optional import OptionalParams
 from quickloan.pre_qualifier import PreQualifier
@@ -151,6 +153,11 @@ def split_decision(decision: Mapping) -> tuple[dict, dict]:
     """
     if "extra_cash" in decision or "bnpl" in decision:
         return dict(decision.get("extra_cash") or {}), dict(decision.get("bnpl") or {})
+    # Falling off the end returns None, and `extra, bnpl = None` raises
+    # "cannot unpack non-iterable NoneType" on any engine that returns one
+    # flat decision dict.
+    return dict(decision), {}
+
 
 def clear_state(prefix: str = "") -> None:
     for key in [k for k in st.session_state if k.startswith(prefix)]:
@@ -266,10 +273,13 @@ def run_prequalification(dob: date, device: str, location: str, tier: int,
         params=get_params(),
     ).is_qualified()
 
+
 def run_decision(statement_data: Any, credit_score: Any, on_time: int, late: int,
                  due_date: int, current_balance: Optional[float]) -> dict:
     """Stage 2. ``credit_score`` comes from stage 1.
 
+    Keyword arguments only: passing positionally is how a reordered or removed
+    parameter becomes a silent mis-assignment instead of a TypeError naming it.
     """
     return QuickLoan(
         statement_data=statement_data,
@@ -283,6 +293,7 @@ def run_decision(statement_data: Any, credit_score: Any, on_time: int, late: int
 
 
 # --------------------------------------------------------------------- the page
+
 st.title("Loan Applicant Profile")
 
 st.sidebar.title("Configuration")
@@ -290,7 +301,8 @@ self_employed_enabled = st.sidebar.checkbox(
     "Allow self-employed for BNPL", value=False,
     help="Sets BNPL_SELF_EMPLOYED_ENABLED on the engine parameters.",
 )
-
+# get_params() is cached as a resource, so the toggle has to be written onto
+# the live object rather than a fresh one per rerun.
 get_params().BNPL_SELF_EMPLOYED_ENABLED = self_employed_enabled
 
 send_email = st.sidebar.checkbox(
@@ -506,6 +518,9 @@ with tab_bnpl:
     if not bnpl_offers:
         show_reasons(bnpl_reasons, bnpl.get("status"))
     else:
+        if bnpl_reasons:
+            show_reasons(bnpl_reasons, bnpl.get("status"))
+
         st.subheader("BNPL credit limits")
         st.dataframe(
             pd.DataFrame([
@@ -538,6 +553,7 @@ with tab_bnpl:
                 st.error(f"No credit limit is available for a {ten}-month tenor.")
             else:
                 try:
+                    # Quoted off the parameters; there is no env to pass.
                     q = BNPLQUOTE(asset, ten, price, credit_limit, params=params).quote()
                 except BNPLError as e:
                     st.error(f"**{e.code}** — {e.message}")
@@ -570,13 +586,16 @@ with tab_bnpl:
                         f"+ **{naira(extra_dp)} additional**, because only "
                         f"{naira(credit_limit)} can be financed at this tenor."
                     )
-
-# The report body is flattened: the generator walks a single mapping, so the
-# BNPL outcome is folded in rather than dropped from the PDF.
+                    
+report_reasons = (
+    [{**r, "section": "extra_cash"} for r in extra_cash_reasons]
+    + [{**r, "section": "bnpl"} for r in bnpl_reasons]
+)
 report_body = {
     **extra,
     "bnpl_status": bnpl.get("status"),
-    "bnpl_credit_limits": bnpl.get("credit_limits") or {},
+    "bnpl_credit_limits": bnpl_offers,
+    "ineligibility_reasons": report_reasons,
 }
 deliver_report(report_body, state.get("applicant", {}), "decision",
                "quickloan_report.pdf", send_email)
