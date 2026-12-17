@@ -471,16 +471,6 @@ fee_pct = st.sidebar.number_input(
     help="BNPL_PROCESSING_FEE. Applies to the item quote's total repayment.",
 )
 params.BNPL_PROCESSING_FEE = fee_pct / 100
-st.sidebar.caption(
-    "The fee only affects the item quote, which is priced live — no re-run needed."
-)
-
-# Everything that changes the BNPL OUTCOME without changing the applicant. The
-# processing fee is deliberately absent: BNPLScoreCalculator does not read it,
-# only BNPLQUOTE does, and the quote is computed on every rerun rather than
-# stored. Including it would warn that a decision is stale when nothing about
-# the decision had changed. If the engine ever prices the fee into the credit
-# limits, it belongs in this list.
 config_fp = json.dumps(
     [self_employed_enabled, sorted(risk_bands), sorted(tenor_list)], sort_keys=True
 )
