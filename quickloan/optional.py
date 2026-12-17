@@ -152,6 +152,21 @@ class OptionalParams(BaseModel):
                 '9':{
                     'down_payment': 0.30,
                     'tenor_fee': 0.28
+                },                    '12':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '15':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '18':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '24':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
                 }
                 },
                 'home_appliance':{
@@ -166,6 +181,21 @@ class OptionalParams(BaseModel):
                 '9':{
                     'down_payment': 0.30,
                     'tenor_fee': 0.28
+                },                    '12':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '15':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '18':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '24':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
                 }
                 },
                 'laptop':{
@@ -180,6 +210,21 @@ class OptionalParams(BaseModel):
                 '9':{
                     'down_payment': 0.4,
                     'tenor_fee': 0.28
+                },                    '12':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '15':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '18':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '24':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
                 }
                 },
 
@@ -193,6 +238,22 @@ class OptionalParams(BaseModel):
                     'tenor_fee': 0.22
                 },
                 '9':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '12':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '15':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '18':{
+                    'down_payment': 0.20,
+                    'tenor_fee': 0.20
+                },
+                    '24':{
                     'down_payment': 0.20,
                     'tenor_fee': 0.20
                 }
