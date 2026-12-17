@@ -152,6 +152,59 @@ def status_banner(status: Any) -> None:
         st.success(f"**Status: {text(status)}**")
 
 
+def schedule_rows(terms: Mapping) -> list[dict]:
+    """One asset's tenors as editor rows, percentages for human eyes."""
+    rows = []
+    for tenor, v in terms.items():
+        try:
+            months = int(tenor)
+        except (TypeError, ValueError):
+            continue
+        rows.append({
+            "Tenor": months,
+            "Down payment %": float(v.get("down_payment") or 0.0) * 100,
+            "Tenor fee %": float(v.get("tenor_fee") or 0.0) * 100,
+        })
+    return sorted(rows, key=lambda r: r["Tenor"])
+
+
+def schedule_from_rows(records: list[dict]) -> tuple[dict, list[str]]:
+    """Editor rows back to ``{"3": {"down_payment": .15, "tenor_fee": .1}}``.
+
+    Returns the terms and any complaints. Rows are validated rather than
+    trusted: ``num_rows="dynamic"`` adds blank rows, a tenor can be typed
+    twice, and a down payment over 100% makes the required deposit exceed the
+    marked-up price - which the quote would turn into a negative loan.
+    """
+    terms: dict[str, dict] = {}
+    problems: list[str] = []
+    for row in records:
+        raw = row.get("Tenor")
+        if raw is None or (isinstance(raw, float) and math.isnan(raw)):
+            continue                                   # a blank row being added
+        try:
+            months = int(raw)
+        except (TypeError, ValueError):
+            problems.append(f"Tenor {raw!r} is not a whole number of months.")
+            continue
+        if months <= 0:
+            problems.append(f"Tenor {months} must be above zero.")
+            continue
+        key = str(months)
+        if key in terms:
+            problems.append(f"Tenor {months} is listed twice; the last one wins.")
+        down = _num(row.get("Down payment %")) or 0.0
+        fee = _num(row.get("Tenor fee %")) or 0.0
+        if not 0 <= down <= 100:
+            problems.append(f"Tenor {months}: down payment {down:g}% is outside 0-100%.")
+            down = min(max(down, 0.0), 100.0)
+        if fee < 0:
+            problems.append(f"Tenor {months}: tenor fee cannot be negative.")
+            fee = 0.0
+        terms[key] = {"down_payment": down / 100, "tenor_fee": fee / 100}
+    return terms, problems
+
+
 def split_decision(decision: Mapping) -> tuple[dict, dict]:
     """Accept either the nested ``{extra_cash, bnpl}`` shape or a flat decision.
     """
@@ -166,12 +219,15 @@ def split_decision(decision: Mapping) -> tuple[dict, dict]:
 #: Session keys that survive "Start over": the pristine parameter values and
 #: the configuration widgets. Clearing them would reseed the defaults from the
 #: params the widgets have already written to.
-KEEP_ON_CLEAR = ("cfg_defaults", "cfg_bands", "cfg_tenors", "cfg_fee")
+#: "Start over" clears the applicant, not the configuration. Matched by
+#: prefix because the schedule editor's keys are per-asset and so not known
+#: in advance.
+KEEP_PREFIX = "cfg_"
 
 
 def clear_state(prefix: str = "") -> None:
     for key in [k for k in st.session_state
-                if k.startswith(prefix) and k not in KEEP_ON_CLEAR]:
+                if k.startswith(prefix) and not k.startswith(KEEP_PREFIX)]:
         del st.session_state[key]
 
 
@@ -180,6 +236,11 @@ def clear_state(prefix: str = "") -> None:
 def deliver_report(result: Mapping, applicant_info: dict, stage: str,
                    filename: str) -> None:
     """Generate and email the PDF once per distinct result.
+
+    Streamlit reruns the whole script on every widget interaction, so the work
+    is cached against a hash of the result itself - not against a fixed key.
+    A fixed key would serve the first applicant's PDF to the second one if a
+    second decision were ever produced without clearing the session.
     """
     digest = hashlib.sha256(
         json.dumps(result, sort_keys=True, default=str).encode()
@@ -215,8 +276,6 @@ def deliver_report(result: Mapping, applicant_info: dict, stage: str,
         st.warning(entry["error"])
     elif entry["sent"]:
         st.success("Eligibility report emailed successfully.")
-    elif entry["pdf"] is not None:
-        st.caption("Report generated. Emailing is switched off for this run.")
     if entry["pdf"] is not None:
         st.download_button("Download PDF report", entry["pdf"], file_name=filename,
                            mime="application/pdf", key=f"dl_{cache_key}")
@@ -311,6 +370,15 @@ self_employed_enabled = st.sidebar.checkbox(
 # the live object rather than a fresh one per rerun.
 params = get_params()
 params.BNPL_SELF_EMPLOYED_ENABLED = self_employed_enabled
+
+# BNPL eligibility, editable for testing.
+#
+# The pristine values are captured once, because the widgets write their
+# selection back onto the cached params object: recomputing `default` from
+# params each rerun would make the widget its own input, and a widget whose
+# default changes is rebuilt with a new identity and loses what was selected.
+# Explicit keys give them stable identity; session state owns the value after
+# the first render.
 if "cfg_defaults" not in st.session_state:
     st.session_state["cfg_defaults"] = {
         "bands": [str(b) for b in (params.BNPL_RISK_BAND or [])],
@@ -321,11 +389,68 @@ _defaults = st.session_state["cfg_defaults"]
 
 band_options = sorted(set(ALL_RISK_BANDS) | set(_defaults["bands"]))
 risk_bands = st.sidebar.multiselect(
-    "BNPL risk bands", band_options, default=_defaults["bands"], key="cfg_bands",
+    "Eligible risk bands", band_options, default=_defaults["bands"], key="cfg_bands",
     help="BNPL_RISK_BAND. Empty declines every applicant with "
          "INELIGIBLE_RISK_BAND.",
 )
 params.BNPL_RISK_BAND = list(risk_bands)
+
+# ITEM_SCHEDULE, edited one asset at a time: a sidebar is too narrow for four
+# assets times seven tenors, and the session copy means switching assets does
+# not lose edits made to the previous one.
+if "cfg_schedule" not in st.session_state:
+    st.session_state["cfg_schedule"] = {
+        str(asset): {str(t): dict(v) for t, v in (terms or {}).items()}
+        for asset, terms in (params.ITEM_SCHEDULE or {}).items()
+    }
+schedule: dict = st.session_state["cfg_schedule"]
+
+with st.sidebar.expander("Item schedule", expanded=False):
+    if not schedule:
+        st.caption("No assets configured.")
+    else:
+        asset_key = st.selectbox(
+            "Asset", sorted(schedule), key="cfg_asset",
+            format_func=lambda a: a.replace("_", " ").title(),
+        )
+        edited = st.data_editor(
+            pd.DataFrame(schedule_rows(schedule[asset_key])),
+            num_rows="dynamic", hide_index=True, key=f"cfg_sched_{asset_key}",
+            column_config={
+                "Tenor": st.column_config.NumberColumn("Months", min_value=1,
+                                                       max_value=120, step=1),
+                "Down payment %": st.column_config.NumberColumn(
+                    "Down %", min_value=0.0, max_value=100.0, step=1.0, format="%.1f"),
+                "Tenor fee %": st.column_config.NumberColumn(
+                    "Fee %", min_value=0.0, max_value=200.0, step=1.0, format="%.1f"),
+            },
+        )
+        terms, problems = schedule_from_rows(edited.to_dict("records"))
+        schedule[asset_key] = terms
+        for problem in problems:
+            st.warning(problem)
+        if not terms:
+            st.caption("This asset has no tenors, so it cannot be quoted.")
+
+    new_asset = st.text_input("Add an asset", key="cfg_new_asset",
+                              placeholder="e.g. generator")
+    c_add, c_reset = st.columns(2)
+    if c_add.button("Add", key="cfg_add_asset", width="stretch"):
+        name = new_asset.strip().lower().replace(" ", "_")
+        if name and name not in schedule:
+            schedule[name] = {}
+            st.rerun()
+    if c_reset.button("Reset", key="cfg_reset_sched", width="stretch",
+                      help="Restore ITEM_SCHEDULE from the engine parameters."):
+        del st.session_state["cfg_schedule"]
+        for k in [k for k in st.session_state if k.startswith("cfg_sched_")]:
+            del st.session_state[k]
+        st.rerun()
+
+params.ITEM_SCHEDULE = schedule
+
+# Sourced from ITEM_SCHEDULE as well, so the picker offers every tenor an item
+# can actually be quoted at.
 schedule_tenors = {
     int(t) for terms in (getattr(params, "ITEM_SCHEDULE", {}) or {}).values()
     for t in terms if str(t).isdigit()
@@ -346,7 +471,16 @@ fee_pct = st.sidebar.number_input(
     help="BNPL_PROCESSING_FEE. Applies to the item quote's total repayment.",
 )
 params.BNPL_PROCESSING_FEE = fee_pct / 100
+st.sidebar.caption(
+    "The fee only affects the item quote, which is priced live — no re-run needed."
+)
 
+# Everything that changes the BNPL OUTCOME without changing the applicant. The
+# processing fee is deliberately absent: BNPLScoreCalculator does not read it,
+# only BNPLQUOTE does, and the quote is computed on every rerun rather than
+# stored. Including it would warn that a decision is stale when nothing about
+# the decision had changed. If the engine ever prices the fee into the credit
+# limits, it belongs in this list.
 config_fp = json.dumps(
     [self_employed_enabled, sorted(risk_bands), sorted(tenor_list)], sort_keys=True
 )
@@ -460,6 +594,8 @@ if decision is None:
 # ------------------------------------------------------------------- the result
 
 params = get_params()
+# ITEM_SCHEDULE lives on the engine parameters now, as one flat
+# {asset: {tenor: {...}}} map. There is no environment layer any more.
 item_schedule: dict = getattr(params, "ITEM_SCHEDULE", {}) or {}
 
 if state.get("decision_config") != config_fp:
