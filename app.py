@@ -178,18 +178,13 @@ def clear_state(prefix: str = "") -> None:
 # ---------------------------------------------------------------------- reports
 
 def deliver_report(result: Mapping, applicant_info: dict, stage: str,
-                   filename: str, send_email: bool) -> None:
+                   filename: str) -> None:
     """Generate and email the PDF once per distinct result.
-
-    Streamlit reruns the whole script on every widget interaction, so the work
-    is cached against a hash of the result itself - not against a fixed key.
-    A fixed key would serve the first applicant's PDF to the second one if a
-    second decision were ever produced without clearing the session.
     """
     digest = hashlib.sha256(
         json.dumps(result, sort_keys=True, default=str).encode()
     ).hexdigest()[:16]
-    cache_key = f"{stage}:{digest}:{int(send_email)}"
+    cache_key = f"{stage}:{digest}"
 
     reports = st.session_state.setdefault("reports", {})
     if cache_key not in reports:
@@ -204,7 +199,7 @@ def deliver_report(result: Mapping, applicant_info: dict, stage: str,
                 entry["error"] = f"Could not generate the PDF: {exc}"
         # Emailed only if the PDF exists, and reported separately: a send that
         # fails should still leave the document downloadable.
-        if entry["pdf"] is not None and send_email:
+        if entry["pdf"] is not None:
             with st.spinner("Sending email…"):
                 try:
                     send_report(entry["pdf"])
@@ -351,19 +346,9 @@ fee_pct = st.sidebar.number_input(
     help="BNPL_PROCESSING_FEE. Applies to the item quote's total repayment.",
 )
 params.BNPL_PROCESSING_FEE = fee_pct / 100
-st.sidebar.caption(
-    "The fee only affects the item quote, which is priced live — no re-run needed."
-)
-
 
 config_fp = json.dumps(
     [self_employed_enabled, sorted(risk_bands), sorted(tenor_list)], sort_keys=True
-)
-
-send_email = st.sidebar.checkbox(
-    "Email the report", value=True,
-    help="Off generates the PDF for download without sending it — useful when "
-         "replaying the same applicant during validation.",
 )
 
 if st.sidebar.button("Start over", width="stretch"):
@@ -423,7 +408,7 @@ if not qualified:
     with st.expander("Pre-qualification output"):
         st.json(prequal, expanded=False)
     deliver_report(prequal, state.get("applicant", {}), "prequal",
-                   "quickloan_prequalification.pdf", send_email)
+                   "quickloan_prequalification.pdf")
     st.stop()
 
 credit_score = prequal.get("credit_score")
@@ -699,7 +684,7 @@ report_body = {
     "ineligibility_reasons": report_reasons,
 }
 deliver_report(report_body, state.get("applicant", {}), "decision",
-               "quickloan_report.pdf", send_email)
+               "quickloan_report.pdf")
 
 with tab_raw:
     payload = {"prequalification": prequal, "decision": decision}
