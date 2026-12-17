@@ -2,3 +2,7 @@ pandas
 fastapi
 uvicorn
 pydantic
+pytest
+reportlab
+python-dotenv
+streamlit
