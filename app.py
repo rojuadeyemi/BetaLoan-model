@@ -42,6 +42,10 @@ DASH = "—"
 QUALIFIED = "qualified"
 NOT_ELIGIBLE = {"ineligible", "decline", "not_qualified"}
 
+#: Offered in the sidebar's risk-band picker, on top of whatever the params
+#: already hold. Edit here if the scorecard ever emits a band outside A-E.
+ALL_RISK_BANDS = ["A", "B", "C", "D", "E"]
+
 
 @st.cache_resource
 def get_params():
@@ -159,8 +163,15 @@ def split_decision(decision: Mapping) -> tuple[dict, dict]:
     return dict(decision), {}
 
 
+#: Session keys that survive "Start over": the pristine parameter values and
+#: the configuration widgets. Clearing them would reseed the defaults from the
+#: params the widgets have already written to.
+KEEP_ON_CLEAR = ("cfg_defaults", "cfg_bands", "cfg_tenors", "cfg_fee")
+
+
 def clear_state(prefix: str = "") -> None:
-    for key in [k for k in st.session_state if k.startswith(prefix)]:
+    for key in [k for k in st.session_state
+                if k.startswith(prefix) and k not in KEEP_ON_CLEAR]:
         del st.session_state[key]
 
 
@@ -303,7 +314,68 @@ self_employed_enabled = st.sidebar.checkbox(
 )
 # get_params() is cached as a resource, so the toggle has to be written onto
 # the live object rather than a fresh one per rerun.
-get_params().BNPL_SELF_EMPLOYED_ENABLED = self_employed_enabled
+params = get_params()
+params.BNPL_SELF_EMPLOYED_ENABLED = self_employed_enabled
+
+# BNPL eligibility, editable for testing.
+#
+# The pristine values are captured once, because the widgets write their
+# selection back onto the cached params object: recomputing `default` from
+# params each rerun would make the widget its own input, and a widget whose
+# default changes is rebuilt with a new identity and loses what was selected.
+# Explicit keys give them stable identity; session state owns the value after
+# the first render.
+if "cfg_defaults" not in st.session_state:
+    st.session_state["cfg_defaults"] = {
+        "bands": [str(b) for b in (params.BNPL_RISK_BAND or [])],
+        "tenors": [int(t) for t in (params.BNPL_TENOR_LIST or []) if str(t).isdigit()],
+        "fee_pct": float(params.BNPL_PROCESSING_FEE or 0.0) * 100,
+    }
+_defaults = st.session_state["cfg_defaults"]
+
+band_options = sorted(set(ALL_RISK_BANDS) | set(_defaults["bands"]))
+risk_bands = st.sidebar.multiselect(
+    "Eligible risk bands", band_options, default=_defaults["bands"], key="cfg_bands",
+    help="BNPL_RISK_BAND. Empty declines every applicant with "
+         "INELIGIBLE_RISK_BAND.",
+)
+params.BNPL_RISK_BAND = list(risk_bands)
+
+# Sourced from ITEM_SCHEDULE as well, so the picker offers every tenor an item
+# can actually be quoted at.
+schedule_tenors = {
+    int(t) for terms in (getattr(params, "ITEM_SCHEDULE", {}) or {}).values()
+    for t in terms if str(t).isdigit()
+}
+tenor_options = sorted(schedule_tenors | set(_defaults["tenors"]))
+tenor_list = st.sidebar.multiselect(
+    "BNPL tenors (months)", tenor_options, default=_defaults["tenors"], key="cfg_tenors",
+    help="BNPL_TENOR_LIST. One credit limit per tenor; empty returns none. A "
+         "tenor absent from ITEM_SCHEDULE gets a limit but cannot be quoted "
+         "against an item.",
+)
+params.BNPL_TENOR_LIST = list(tenor_list)
+
+# Entered as a percentage and stored as the decimal the engine expects.
+fee_pct = st.sidebar.number_input(
+    "BNPL processing fee (%)", min_value=0.0, max_value=25.0,
+    value=_defaults["fee_pct"], step=0.25, format="%.2f", key="cfg_fee",
+    help="BNPL_PROCESSING_FEE. Applies to the item quote's total repayment.",
+)
+params.BNPL_PROCESSING_FEE = fee_pct / 100
+st.sidebar.caption(
+    "The fee only affects the item quote, which is priced live — no re-run needed."
+)
+
+# Everything that changes the BNPL OUTCOME without changing the applicant. The
+# processing fee is deliberately absent: BNPLScoreCalculator does not read it,
+# only BNPLQUOTE does, and the quote is computed on every rerun rather than
+# stored. Including it would warn that a decision is stale when nothing about
+# the decision had changed. If the engine ever prices the fee into the credit
+# limits, it belongs in this list.
+config_fp = json.dumps(
+    [self_employed_enabled, sorted(risk_bands), sorted(tenor_list)], sort_keys=True
+)
 
 send_email = st.sidebar.checkbox(
     "Email the report", value=True,
@@ -400,6 +472,13 @@ if decision is None:
         else:
             with st.spinner("Running decision pipeline…"):
                 try:
+                    # Kept so the configuration can be changed and the same
+                    # applicant re-scored without uploading the statement again.
+                    state["scoring_inputs"] = {
+                        "statement_data": statement_data, "on_time": on_time,
+                        "late": late, "due_date": due, "current_balance": balance,
+                    }
+                    state["decision_config"] = config_fp
                     state["decision"] = run_decision(statement_data, credit_score,
                                                      on_time, late, due, balance)
                 except Exception as exc:  # noqa: BLE001
@@ -413,7 +492,32 @@ if decision is None:
 # ------------------------------------------------------------------- the result
 
 params = get_params()
+# ITEM_SCHEDULE lives on the engine parameters now, as one flat
+# {asset: {tenor: {...}}} map. There is no environment layer any more.
 item_schedule: dict = getattr(params, "ITEM_SCHEDULE", {}) or {}
+
+if state.get("decision_config") != config_fp:
+    st.warning(
+        "The BNPL configuration has changed since this decision was produced. "
+        "The figures below still reflect the settings it ran with — press "
+        "**Re-run decision** to apply the current ones."
+    )
+    if st.button("Re-run decision", type="primary", key="rerun"):
+        saved = state.get("scoring_inputs") or {}
+        if not saved:
+            st.error("The statement is no longer in this session — press "
+                     "**Start over** and run again.")
+        else:
+            with st.spinner("Re-running decision pipeline…"):
+                try:
+                    state["decision"] = run_decision(credit_score=credit_score, **saved)
+                    state["decision_config"] = config_fp
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("Pipeline error: %s", exc, exc_info=True)
+                    st.error("The pipeline failed before returning a decision.")
+                    st.code(traceback.format_exc())
+                    st.stop()
+            st.rerun()
 
 extra, bnpl = split_decision(decision)
 extra_cash_reasons: list[dict] = extra.get("ineligibility_reasons") or []
@@ -519,6 +623,9 @@ with tab_bnpl:
         show_reasons(bnpl_reasons, bnpl.get("status"))
     else:
         if bnpl_reasons:
+            # Shown alongside the limits, not only in place of them - the
+            # Extra Cash tab already does this, and a partial decline that
+            # still returns limits would otherwise hide its reasons.
             show_reasons(bnpl_reasons, bnpl.get("status"))
 
         st.subheader("BNPL credit limits")
@@ -579,6 +686,11 @@ with tab_bnpl:
                 row2[2].metric("Credit limit", naira(q.get("credit_limit")))
                 row2[3].metric("Asset type", text(q.get("asset_name")))
 
+                st.caption(
+                    f"Markup {naira(q.get('markup_price'))} at the schedule's tenor "
+                    f"fee · total repayment includes a {fee_pct:.2f}% processing fee."
+                )
+
                 extra_dp = _num(q.get("compulsory_downpayment")) or 0
                 if extra_dp > 0:
                     st.warning(
@@ -586,7 +698,15 @@ with tab_bnpl:
                         f"+ **{naira(extra_dp)} additional**, because only "
                         f"{naira(credit_limit)} can be financed at this tenor."
                     )
-                    
+
+# The report body is flattened: the generator walks a single mapping, so the
+# BNPL outcome is folded in rather than dropped from the PDF.
+#
+# Both sections' reasons travel under "ineligibility_reasons", which is the key
+# deliver_report lifts out and hands to generate_report as its `reasons`
+# argument. Left inside the body instead, they reach the generator as one more
+# field holding a list of dicts, and render as a raw repr rather than as
+# reasons. `section` is added so a merged list still says which stage declined.
 report_reasons = (
     [{**r, "section": "extra_cash"} for r in extra_cash_reasons]
     + [{**r, "section": "bnpl"} for r in bnpl_reasons]
