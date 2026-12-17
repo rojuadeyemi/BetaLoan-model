@@ -316,15 +316,6 @@ self_employed_enabled = st.sidebar.checkbox(
 # the live object rather than a fresh one per rerun.
 params = get_params()
 params.BNPL_SELF_EMPLOYED_ENABLED = self_employed_enabled
-
-# BNPL eligibility, editable for testing.
-#
-# The pristine values are captured once, because the widgets write their
-# selection back onto the cached params object: recomputing `default` from
-# params each rerun would make the widget its own input, and a widget whose
-# default changes is rebuilt with a new identity and loses what was selected.
-# Explicit keys give them stable identity; session state owns the value after
-# the first render.
 if "cfg_defaults" not in st.session_state:
     st.session_state["cfg_defaults"] = {
         "bands": [str(b) for b in (params.BNPL_RISK_BAND or [])],
@@ -335,14 +326,11 @@ _defaults = st.session_state["cfg_defaults"]
 
 band_options = sorted(set(ALL_RISK_BANDS) | set(_defaults["bands"]))
 risk_bands = st.sidebar.multiselect(
-    "Eligible risk bands", band_options, default=_defaults["bands"], key="cfg_bands",
+    "BNPL risk bands", band_options, default=_defaults["bands"], key="cfg_bands",
     help="BNPL_RISK_BAND. Empty declines every applicant with "
          "INELIGIBLE_RISK_BAND.",
 )
 params.BNPL_RISK_BAND = list(risk_bands)
-
-# Sourced from ITEM_SCHEDULE as well, so the picker offers every tenor an item
-# can actually be quoted at.
 schedule_tenors = {
     int(t) for terms in (getattr(params, "ITEM_SCHEDULE", {}) or {}).values()
     for t in terms if str(t).isdigit()
@@ -367,12 +355,7 @@ st.sidebar.caption(
     "The fee only affects the item quote, which is priced live — no re-run needed."
 )
 
-# Everything that changes the BNPL OUTCOME without changing the applicant. The
-# processing fee is deliberately absent: BNPLScoreCalculator does not read it,
-# only BNPLQUOTE does, and the quote is computed on every rerun rather than
-# stored. Including it would warn that a decision is stale when nothing about
-# the decision had changed. If the engine ever prices the fee into the credit
-# limits, it belongs in this list.
+
 config_fp = json.dumps(
     [self_employed_enabled, sorted(risk_bands), sorted(tenor_list)], sort_keys=True
 )
@@ -492,8 +475,6 @@ if decision is None:
 # ------------------------------------------------------------------- the result
 
 params = get_params()
-# ITEM_SCHEDULE lives on the engine parameters now, as one flat
-# {asset: {tenor: {...}}} map. There is no environment layer any more.
 item_schedule: dict = getattr(params, "ITEM_SCHEDULE", {}) or {}
 
 if state.get("decision_config") != config_fp:
