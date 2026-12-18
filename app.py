@@ -490,7 +490,7 @@ if prequal is None:
     with c1:
         dob = st.date_input("Date of birth", value=None, min_value=date(1940, 1, 1),
                             max_value=date.today(), key="dob")
-        device = st.selectbox("Device", ["Android", "iOS"], key="device")
+        device = st.selectbox("Device", ["Android", "iOS","BoT","Agent","Linux","Windows"], key="device")
         location = st.text_input("Location", placeholder="e.g. Lagos", key="location")
         tier = st.number_input("KYC tier", min_value=1, max_value=5, value=3, step=1, key="tier")
     with c2:
