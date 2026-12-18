@@ -300,11 +300,6 @@ def generate_report(
         rows = [[_label(k), fmt_value(k, v, currency)] for k, v in applicant_info.items()]
         story.append(b.section("Applicant details", b.table(rows, full)))
 
-    if reasons:
-        items = [Paragraph(f"• <b>{escape(str(r.get('reason_code', '')))}</b> — "
-                           f"{escape(str(r.get('reason_message', '')))}", b.body) for r in reasons]
-        story.append(b.section("Ineligibility reasons", *items))
-
     # ── offer + risk summary ──────────────────────────────────────────
     if approved:
         tenor_days = result.get("max_tenor", tenor_days)
@@ -348,6 +343,11 @@ def generate_report(
                 if k not in shown and v is not None]
         if rest:
             story.append(b.section("Other details", b.table(rest, full)))
+            
+    if reasons:
+        items = [Paragraph(f"• <b>{escape(str(r.get('reason_code', '')))}</b> — "
+                           f"{escape(str(r.get('reason_message', '')))}", b.body) for r in reasons]
+        story.append(b.section("Ineligibility reasons", *items))
 
     # ── record footer ─────────────────────────────────────────────────
     record = "  ·  ".join(f"{_label(k)}: {result[k]}" for k in RECORD_FIELDS if result.get(k))
