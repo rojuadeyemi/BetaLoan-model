@@ -359,7 +359,7 @@ def run_decision(statement_data: Any, credit_score: Any, on_time: int, late: int
 
 # --------------------------------------------------------------------- the page
 
-st.title("Loan Applicant Profile")
+st.title("Applicant Profile")
 
 st.sidebar.title("Configuration")
 self_employed_enabled = st.sidebar.checkbox(
