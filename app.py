@@ -527,8 +527,6 @@ if not qualified:
     status_banner(prequal.get("status"))
     show_reasons(prequal.get("ineligibility_reasons") or [], prequal.get("status"),
                  heading="Why this applicant did not pre-qualify")
-    st.caption("Nothing was scored — the statement is never read when "
-               "pre-qualification fails.")
     with st.expander("Pre-qualification output"):
         st.json(prequal, expanded=False)
     deliver_report(prequal, state.get("applicant", {}), "prequal",
