@@ -389,7 +389,7 @@ _defaults = st.session_state["cfg_defaults"]
 
 band_options = sorted(set(ALL_RISK_BANDS) | set(_defaults["bands"]))
 risk_bands = st.sidebar.multiselect(
-    "Eligible risk bands", band_options, default=_defaults["bands"], key="cfg_bands",
+    "BNPL risk bands", band_options, default=_defaults["bands"], key="cfg_bands",
     help="BNPL_RISK_BAND. Empty declines every applicant with "
          "INELIGIBLE_RISK_BAND.",
 )
